@@ -1,0 +1,26 @@
+{
+  "name": "Orgazum911 Travel - Premium Adult Entertainment",
+  "short_name": "Orgazum911",
+  "description": "Uncensored.  Unfiltered. Unforgettable. Premium adult entertainment platform.",
+  "icons": [
+    {
+      "src": "/android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "theme_color": "#ff69b4",
+  "background_color":  "#ffffff",
+  "display":  "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "orientation":  "portrait-primary",
+  "categories": ["entertainment", "lifestyle"]
+}

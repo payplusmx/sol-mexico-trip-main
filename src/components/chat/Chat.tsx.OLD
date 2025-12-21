@@ -1,0 +1,498 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { cn } from '@/lib/utils';
+import {
+  useMessages,
+  useConversations,
+  useTypingIndicator,
+  usePresence,
+  useWebRTC,
+  useChatShredder,
+  useBlockUser,
+  Message,
+  Conversation,
+} from '@/hooks/chat';
+import { ConversationList } from './ConversationList';
+import { NewConversationModal } from './NewConversationModal';
+import { ChatHeader } from './ChatHeader';
+import { MessageList } from './MessageList';
+import { MessageInput } from './MessageInput';
+import { VideoCallModal } from './VideoCallModal';
+import { AudioCallModal } from './AudioCallModal';
+import { IncomingCallModal } from './IncomingCallModal';
+import { ShredderModal } from './ShredderModal';
+import { BlockUserModal } from './BlockUserModal';
+import { PaidMessageModal } from './PaidMessageModal';
+
+import { supabase } from '@/integrations/supabase/client';
+
+interface ChatProps {
+  initialConversationId?: string;
+  className?: string;
+}
+
+export function Chat({ initialConversationId, className }: ChatProps) {
+  const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [showMobileList, setShowMobileList] = useState(true);
+  const [showVideoCall, setShowVideoCall] = useState(false);
+  const [showAudioCall, setShowAudioCall] = useState(false);
+  const [showShredder, setShowShredder] = useState(false);
+  const [showBlockUser, setShowBlockUser] = useState(false);
+  const [showPaidModal, setShowPaidModal] = useState(false);
+  const [showNewConversation, setShowNewConversation] = useState(false);
+
+  const { conversations, muteConversation, unmuteConversation, pinConversation, unpinConversation } =
+    useConversations();
+
+  const {
+    messages,
+    isLoading:  isLoadingMessages,
+    hasMore,
+    loadMore,
+    isLoadingMore,
+    sendMessage,
+    isSending,
+    editMessage,
+    deleteMessage,
+    addReaction,
+    removeReaction,
+    markAsRead,
+  } = useMessages({
+    conversationId: activeConversation?.id || '',
+    enabled: !!activeConversation,
+  });
+
+  const { typingUsers, startTyping, stopTyping } = useTypingIndicator({
+    conversationId: activeConversation?.id || '',
+    enabled: !!activeConversation,
+  });
+
+  const { setCurrentConversation } = usePresence({ enabled: true });
+
+  const {
+    activeCall,
+    incomingCall,
+    localStream,
+    remoteStreams,
+    callStatus,
+    isMuted,
+    isVideoOff,
+    isScreenSharing,
+    startCall,
+    answerCall,
+    rejectCall,
+    endCall,
+    toggleMute,
+    toggleVideo,
+    startScreenShare,
+    stopScreenShare,
+  } = useWebRTC({
+    conversationId: activeConversation?. id,
+    enabled: !!activeConversation,
+    onIncomingCall: () => {},
+    onCallEnded: () => {
+      setShowVideoCall(false);
+      setShowAudioCall(false);
+    },
+  });
+
+  const { shredConversation, isShredding } = useChatShredder();
+  const { blockUser, isBlocking } = useBlockUser();
+
+  useEffect(() => {
+    supabase. auth.getUser().then(({ data: { user } }) => {
+      setCurrentUserId(user?.id || null);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (initialConversationId && conversations.length > 0) {
+      const conv = conversations.find((c) => c.id === initialConversationId);
+      if (conv) {
+        setActiveConversation(conv);
+        setShowMobileList(false);
+      }
+    }
+  }, [initialConversationId, conversations]);
+
+  useEffect(() => {
+    if (activeConversation) {
+      setCurrentConversation(activeConversation. id);
+    }
+    return () => {
+      setCurrentConversation(null);
+    };
+  }, [activeConversation, setCurrentConversation]);
+
+  useEffect(() => {
+    if (activeConversation && messages.length > 0 && currentUserId) {
+      const lastMessage = messages[messages.length - 1];
+      if (lastMessage. sender_id !== currentUserId) {
+        markAsRead(lastMessage.id);
+      }
+    }
+  }, [activeConversation, messages, currentUserId, markAsRead]);
+
+  const handleSelectConversation = useCallback((conversation: Conversation) => {
+    setActiveConversation(conversation);
+    setShowMobileList(false);
+    setReplyingTo(null);
+    setEditingMessage(null);
+  }, []);
+
+  const handleBack = useCallback(() => setShowMobileList(true), []);
+
+  const handleSendMessage = useCallback(
+    async (content: string, options?:  any) => {
+      if (!activeConversation) return;
+      try {
+        await sendMessage(content, {
+          type: options?.type || 'text',
+          reply_to_id: options?.reply_to_id || replyingTo?.id,
+          media_url: options?.media_url,
+          media_type: options?. media_type,
+          is_paid: options?.is_paid,
+          price: options?.price,
+        });
+        setReplyingTo(null);
+      } catch (error) {
+        console.error('Failed to send message:', error);
+      }
+    },
+    [activeConversation, sendMessage, replyingTo]
+  );
+
+  const handleReply = useCallback((message: Message) => {
+    setReplyingTo(message);
+    setEditingMessage(null);
+  }, []);
+
+  const handleEdit = useCallback((message: Message) => {
+    setEditingMessage(message);
+    setReplyingTo(null);
+  }, []);
+
+  const handleDelete = useCallback(
+    async (messageId: string) => {
+      try {
+        await deleteMessage(messageId);
+      } catch (error) {
+        console.error('Failed to delete message:', error);
+      }
+    },
+    [deleteMessage]
+  );
+
+  const handleReact = useCallback(
+    async (messageId: string, emoji: string) => {
+      try {
+        await addReaction(messageId, emoji);
+      } catch (error) {
+        console.error('Failed to add reaction:', error);
+      }
+    },
+    [addReaction]
+  );
+
+  const handleRemoveReaction = useCallback(
+    async (messageId: string, emoji: string) => {
+      try {
+        await removeReaction(messageId, emoji);
+      } catch (error) {
+        console.error('Failed to remove reaction:', error);
+      }
+    },
+    [removeReaction]
+  );
+
+  const handleStartVideoCall = useCallback(async () => {
+    if (!activeConversation) return;
+    const participantIds = (activeConversation.participants || [])
+      .filter((p:  any) => p.user_id !== currentUserId)
+      .map((p: any) => p.user_id);
+    try {
+      await startCall('video', participantIds);
+      setShowVideoCall(true);
+    } catch (error) {
+      console.error('Failed to start video call:', error);
+    }
+  }, [activeConversation, currentUserId, startCall]);
+
+  const handleStartAudioCall = useCallback(async () => {
+    if (!activeConversation) return;
+    const participantIds = (activeConversation.participants || [])
+      .filter((p: any) => p.user_id !== currentUserId)
+      .map((p: any) => p.user_id);
+    try {
+      await startCall('audio', participantIds);
+      setShowAudioCall(true);
+    } catch (error) {
+      console.error('Failed to start audio call:', error);
+    }
+  }, [activeConversation, currentUserId, startCall]);
+
+  const handleAnswerCall = useCallback(async () => {
+    if (!incomingCall) return;
+    try {
+      await answerCall(incomingCall. id);
+      if (incomingCall.type === 'video') setShowVideoCall(true);
+      else setShowAudioCall(true);
+    } catch (error) {
+      console.error('Failed to answer call:', error);
+    }
+  }, [incomingCall, answerCall]);
+
+  const handleRejectCall = useCallback(async () => {
+    if (!incomingCall) return;
+    try {
+      await rejectCall(incomingCall.id);
+    } catch (error) {
+      console.error('Failed to reject call:', error);
+    }
+  }, [incomingCall, rejectCall]);
+
+  const handleEndCall = useCallback(async () => {
+    try {
+      await endCall();
+      setShowVideoCall(false);
+      setShowAudioCall(false);
+    } catch (error) {
+      console.error('Failed to end call:', error);
+    }
+  }, [endCall]);
+
+  const handleShred = useCallback(async () => {
+    if (!activeConversation) return;
+    try {
+      await shredConversation(activeConversation.id);
+      setActiveConversation(null);
+      setShowShredder(false);
+      setShowMobileList(true);
+    } catch (error) {
+      console.error('Failed to shred conversation:', error);
+    }
+  }, [activeConversation, shredConversation]);
+
+  const handleBlock = useCallback(async () => {
+    if (!activeConversation || activeConversation.type !== 'direct') return;
+    const otherUserId = (activeConversation as any).other_participant?.user_id;
+    if (!otherUserId) return;
+    try {
+      await blockUser(otherUserId);
+      setShowBlockUser(false);
+    } catch (error) {
+      console.error('Failed to block user:', error);
+    }
+  }, [activeConversation, blockUser]);
+
+  const handleMute = useCallback(async () => {
+    if (!activeConversation) return;
+    await muteConversation(activeConversation.id);
+  }, [activeConversation, muteConversation]);
+
+  const handleUnmute = useCallback(async () => {
+    if (!activeConversation) return;
+    await unmuteConversation(activeConversation.id);
+  }, [activeConversation, unmuteConversation]);
+
+  const handlePin = useCallback(async () => {
+    if (!activeConversation) return;
+    await pinConversation(activeConversation.id);
+  }, [activeConversation, pinConversation]);
+
+  const handleUnpin = useCallback(async () => {
+    if (!activeConversation) return;
+    await unpinConversation(activeConversation.id);
+  }, [activeConversation, unpinConversation]);
+
+  const otherParticipantProfile = useMemo(
+    () => (activeConversation as any)?.other_participant?.profile,
+    [activeConversation]
+  );
+
+  return (
+    <div className={cn('flex h-full bg-background', className)}>
+      <div
+        className={cn(
+          'w-full md:w-80 lg:w-96 border-r border-border flex-shrink-0',
+          showMobileList ? 'block' : 'hidden md:block'
+        )}
+      >
+        <ConversationList
+          activeConversationId={activeConversation?.id}
+          onSelectConversation={handleSelectConversation}
+          onNewConversation={() => setShowNewConversation(true)}
+        />
+      </div>
+
+      <div
+        className={cn(
+          'flex-1 flex flex-col',
+          showMobileList ?  'hidden md:flex' : 'flex'
+        )}
+      >
+        {activeConversation ? (
+          <>
+            <ChatHeader
+              conversation={activeConversation}
+              onBack={handleBack}
+              onAudioCall={handleStartAudioCall}
+              onVideoCall={handleStartVideoCall}
+              onMute={handleMute}
+              onUnmute={handleUnmute}
+              onPin={handlePin}
+              onUnpin={handleUnpin}
+              onBlock={() => setShowBlockUser(true)}
+              onReport={() => console.log('Report')}
+              onShred={() => setShowShredder(true)}
+              onSettings={() => console.log('Settings')}
+            />
+
+            <MessageList
+              messages={messages}
+              currentUserId={currentUserId || ''}
+              typingUsers={typingUsers}
+              isLoading={isLoadingMessages}
+              hasMore={hasMore}
+              onLoadMore={loadMore}
+              isLoadingMore={isLoadingMore}
+              onReply={handleReply}
+              onEdit={handleEdit}
+              onDelete={handleDelete}
+              onReact={handleReact}
+              onRemoveReaction={handleRemoveReaction}
+              onUnlockPaid={(message) => console.log('Unlock:', message)}
+              encryptionReady
+            />
+
+            <MessageInput
+              onSend={handleSendMessage}
+              onTyping={startTyping}
+              onStopTyping={stopTyping}
+              replyingTo={replyingTo}
+              onCancelReply={() => setReplyingTo(null)}
+              disabled={isSending}
+              onOpenPaidModal={() => setShowPaidModal(true)}
+            />
+          </>
+        ) : (
+          <div className="flex-1 flex items-center justify-center">
+            <div className="text-center">
+              <div className="w-24 h-24 mx-auto mb-6 rounded-full bg-gradient-to-r from-pink-500/20 to-cyan-500/20 flex items-center justify-center">
+                <span className="text-5xl">💬</span>
+              </div>
+              <h2 className="text-2xl font-bold mb-2 bg-gradient-to-r from-pink-500 to-cyan-500 bg-clip-text text-transparent">
+                Welcome to Chat
+              </h2>
+              <p className="text-muted-foreground max-w-sm">
+                Select a conversation from the sidebar or start a new one to begin messaging. 
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <NewConversationModal
+        open={showNewConversation}
+        onClose={() => setShowNewConversation(false)}
+      />
+
+      {showVideoCall && activeConversation && (
+        <VideoCallModal
+          isOpen={showVideoCall}
+          onClose={handleEndCall}
+          callStatus={callStatus as any}
+          localStream={localStream}
+          remoteStreams={remoteStreams}
+          isMuted={isMuted}
+          isVideoOff={isVideoOff}
+          isScreenSharing={isScreenSharing}
+          onToggleMute={toggleMute}
+          onToggleVideo={toggleVideo}
+          onStartScreenShare={startScreenShare}
+          onStopScreenShare={stopScreenShare}
+          onEndCall={handleEndCall}
+          participantName={
+            otherParticipantProfile?.display_name ||
+            otherParticipantProfile?.username ||
+            'User'
+          }
+          participantAvatar={otherParticipantProfile?.avatar_url}
+        />
+      )}
+
+      {showAudioCall && activeConversation && (
+        <AudioCallModal
+          isOpen={showAudioCall}
+          onClose={handleEndCall}
+          callStatus={callStatus as any}
+          isMuted={isMuted}
+          onToggleMute={toggleMute}
+          onEndCall={handleEndCall}
+          participantName={
+            otherParticipantProfile?.display_name ||
+            otherParticipantProfile?.username ||
+            'User'
+          }
+          participantAvatar={otherParticipantProfile?.avatar_url}
+        />
+      )}
+
+      {incomingCall && (
+        <IncomingCallModal
+          isOpen={!! incomingCall}
+          callType={incomingCall.type}
+          callerName={
+            otherParticipantProfile?.display_name ||
+            otherParticipantProfile?.username ||
+            'Incoming call'
+          }
+          callerAvatar={otherParticipantProfile?.avatar_url}
+          onAnswer={handleAnswerCall}
+          onReject={handleRejectCall}
+        />
+      )}
+
+      {showShredder && activeConversation && (
+        <ShredderModal
+          isOpen={showShredder}
+          onClose={() => setShowShredder(false)}
+          onConfirm={handleShred}
+          isLoading={isShredding}
+          conversationName={
+            activeConversation.type === 'group'
+              ? (activeConversation as any).title || activeConversation.name || 'Group Chat'
+              : otherParticipantProfile?.display_name || 'this conversation'
+          }
+        />
+      )}
+
+      {showBlockUser && activeConversation?. type === 'direct' && (
+        <BlockUserModal
+          isOpen={showBlockUser}
+          onClose={() => setShowBlockUser(false)}
+          onConfirm={handleBlock}
+          isLoading={isBlocking}
+          userName={
+            otherParticipantProfile?.display_name ||
+            otherParticipantProfile?.username ||
+            'this user'
+          }
+        />
+      )}
+
+      {showPaidModal && (
+        <PaidMessageModal
+          isOpen={showPaidModal}
+          onClose={() => setShowPaidModal(false)}
+          onSend={(content, price) => {
+            handleSendMessage(content, { is_paid: true, price });
+            setShowPaidModal(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
